@@ -46,28 +46,6 @@ elements:
                 }
                 return false
               }
-          - name: screenPathOf
-            instanceOf: Core:FunctionProperty
-            mandatory: true
-            input:
-              - name: name
-                instanceOf: Core:InputFeature
-                mandatory: true
-                type: Core:String
-            output:
-              name: output
-              instanceOf: Core:OutputFeature
-              mandatory: true
-              type: Core:String
-            code: |
-              /**
-               * The path of the screen of an entity under its module, as the Node
-               * and Spring stacks give its list: its name in lower case with a
-               * naive plural (`LigneDeCommande` gives `lignedecommandes`).
-               */
-              export default function (name) {
-                return `${name.toLowerCase()}s`
-              }
           - name: screenOf
             instanceOf: Core:FunctionProperty
             mandatory: true
@@ -87,9 +65,11 @@ elements:
               type: Platform:Route
             code: |
               /**
-               * The screen of an entity (E5, R7 of PLAT-720; M6 of PLAT-1046): a
-               * sub-route of the module at the path of `screenPathOf`, named after the
-               * entity.
+               * The route of the list of an entity (R2 of PLAT-1324; M6 of PLAT-1046): a
+               * route of the module named after the entity in a naive plural (`Clients`
+               * for `Client`) and titled with it put into words ("Clients"). No address
+               * is written: the platform makes it from the name, `/boutique/clients`,
+               * its words parted by dashes (R3, rule 2 of PLAT-1156).
                *
                * Its page is a `Page` of the catalogue, as the page of a module of
                * `EssaiClients` (PLAT-1009): its title — the entity put into words in a
@@ -97,16 +77,13 @@ elements:
                * chosen, and a card of `<Entity>Screen`, the screen that
                * `screenCompositionsOf` writes, which reads the state and writes it when
                * the screen changes it. No margin between the page and the screen
-               * (M3b, Q11).
+               * (M3b, Q11). `documentRouteOf` gives the route of a document the same
+               * page, its state computed from the key.
                *
-               * The page keeps the name `entityScreen` and the value `title`: the key of
-               * its title does not change (`boutique.route.Client.entityScreen.title`).
-               * The engine updates an element of the same name in place and keeps its
-               * class: the page was already a placed component. The entity is a path
-               * (PLAT-350): relative to the produced model for a domain, full for an
-               * entity drawn in another model. The card names the state by its spec,
-               * which the engine links to the state it places, wherever the module puts
-               * the route.
+               * The entity is a path (PLAT-350): relative to the produced model for a
+               * domain, full for an entity drawn in another model. The card names the
+               * state by its spec, which the engine links to the state it places,
+               * wherever the module puts the route.
                *
                * Every spec is literal, its class given as a path: a class of the
                * platform is constructible in the `map` of a pattern only.
@@ -117,6 +94,12 @@ elements:
                 const STATE = 'PlatformComponents:data.State'
                 const SCREEN = `${name}Screen`
                 const label = `${this.labelOf(name)}s`
+                const text = (value: string) => ({
+                  name: 'title',
+                  instanceOf: 'Platform:I18nString',
+                  en: value,
+                  fr: value
+                })
                 const selected = {
                   name: 'selected',
                   instanceOf: C('ComponentInstance'),
@@ -131,9 +114,9 @@ elements:
                   ]
                 }
                 return {
-                  name,
+                  name: `${name}s`,
                   instanceOf: 'Platform:Route',
-                  path: this.screenPathOf(name),
+                  title: text(label),
                   page: {
                     name: 'entityScreen',
                     into: 'page',
@@ -144,12 +127,7 @@ elements:
                         name: 'title',
                         instanceOf: C('I18nTextValue'),
                         property: `${PAGE}.title`,
-                        value: {
-                          name: 'title',
-                          instanceOf: 'Platform:I18nString',
-                          en: label,
-                          fr: label
-                        }
+                        value: text(label)
                       },
                       {
                         name: 'style',
@@ -198,6 +176,69 @@ elements:
                   }
                 } as any
               }
+          - name: documentRouteOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: name
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+              - name: entity
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Platform:Route
+            code: |
+              /**
+               * The route of a document of an entity (R4 to R6 of PLAT-1324): a route
+               * of the module named after the entity (`Commande`), titled with its name
+               * put into words ("Commande"), with one mandatory text parameter named
+               * after the entity with a lower-case head (`commande`, `ligneDeCommande`).
+               * Its address is `/boutique/commande/<key>`.
+               *
+               * Its page is the page of the list (`screenOf`), but for the state
+               * `selected`: its value is computed from the key, the document of the
+               * entity whose `_id` reads as the key, or none when no document has it
+               * (R6). The key and `_id` are compared as texts: the key of a PostgreSQL
+               * table is a number. A click in the list writes the state, which keeps the
+               * value of the action until the key changes (PLAT-1008 L4): the address
+               * does not follow the click (Q1). A document that arrives after the
+               * opening is chosen when it arrives.
+               */
+              export default function (name, entity) {
+                const param = `${name.charAt(0).toLowerCase()}${name.slice(1)}`
+                const route: any = this.screenOf(name, entity)
+                const label = this.labelOf(name)
+                const zone = route.page.values.find((value: any) => value.name === 'children')
+                const selected = zone.children.find((child: any) => child.name === 'selected')
+                selected.values.push({
+                  name: 'value',
+                  instanceOf: 'Platform:component.DocumentsValue',
+                  property: 'PlatformComponents:data.State.value',
+                  expression: {
+                    name: 'calcul',
+                    instanceOf: 'Platform:Expression',
+                    compute: `export default (scope, docs) => docs.find((doc) => String(doc._id) === String(scope.${param}))\n`
+                  }
+                })
+                return {
+                  ...route,
+                  name,
+                  title: { name: 'title', instanceOf: 'Platform:I18nString', en: label, fr: label },
+                  params: [
+                    {
+                      name: param,
+                      instanceOf: 'Platform:RouteParam',
+                      type: 'Core:String'
+                    }
+                  ]
+                } as any
+              }
           - name: moduleOf
             instanceOf: Core:FunctionProperty
             mandatory: true
@@ -211,7 +252,7 @@ elements:
                 mandatory: true
                 multiple: true
                 type: Core:String
-              - name: screens
+              - name: routes
                 instanceOf: Core:InputFeature
                 mandatory: true
                 multiple: true
@@ -223,16 +264,28 @@ elements:
               type: Platform:Module
             code: |
               /**
-               * The module of an application (E2, E4, R6 of PLAT-720), named after
-               * it in lower case and titled with its name put into words:
-               * - one button per name, put into words, that opens its screen at
-               *   `/<module>/<screen path>`;
-               * - the route `/<module>`, which holds the screens in this order.
+               * The module of an application (R1, R7 of PLAT-1324; E2, E4 of PLAT-720),
+               * named after it in lower case and titled with its name put into words,
+               * in the form PLAT-1322 gave the module:
+               * - `routes`: the routes of each entity, the list then the document, in
+               *   the order of `names` (`screenOf`, `documentRouteOf`);
+               * - `menu`: one entry per name, in the same order, titled with the entity
+               *   put into words ("Ligne de commande"), without an icon, that opens the
+               *   route of its list. The route of a document has no entry.
+               * No buttons and no single route.
+               *
+               * An entry is named `<Entity>Menu`, never after the entity: the engine
+               * keeps every composite child of the module in one list and knows it by
+               * its name alone, so an entry `Client` would take, at the next mapping,
+               * the record of the route `Client` of the document (`screenedOf` reserves
+               * the name). The route of an entry is a path relative to the target of
+               * the mapping, the package where the module is written (`boutique.Clients`,
+               * PLAT-350).
                *
                * Every spec is literal, its class given as a path: a class of the
                * platform is constructible in the `map` of a pattern only.
                */
-              export default function (application, names, screens) {
+              export default function (application, names, routes) {
                 const at = (path: string): any => path
                 const name = application.toLowerCase()
                 const text = (value: string) => ({
@@ -246,18 +299,53 @@ elements:
                   instanceOf: at('Platform:Module'),
                   into: 'elements',
                   title: text(this.labelOf(application)),
-                  buttons: names.map((entity: string) => ({
-                    name: entity,
-                    instanceOf: at('Platform:ModuleButton'),
-                    path: `/${name}/${this.screenPathOf(entity)}`,
-                    title: text(this.labelOf(entity))
-                  })),
-                  route: {
-                    name: 'route',
-                    instanceOf: at('Platform:Route'),
-                    path: `/${name}`,
-                    children: screens
-                  }
+                  routes,
+                  menu: names.map((entity: string) => ({
+                    name: `${entity}Menu`,
+                    instanceOf: at('Platform:MenuItem'),
+                    title: text(this.labelOf(entity)),
+                    route: at(`${name}.${entity}s`)
+                  }))
+                } as any
+              }
+          - name: applicationOf
+            instanceOf: Core:FunctionProperty
+            mandatory: true
+            input:
+              - name: application
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+              - name: module
+                instanceOf: Core:InputFeature
+                mandatory: true
+                type: Core:String
+            output:
+              name: output
+              instanceOf: Core:OutputFeature
+              mandatory: true
+              type: Platform:Application
+            code: |
+              /**
+               * The application of a produced model (R8 of PLAT-1324):
+               * `<Source>Application` (`BoutiqueApplication`), titled with the name of
+               * the source put into words ("Boutique"), which names its module by a path
+               * relative to the target of the mapping. Neither a home route nor a logo
+               * (Q2): the address `/` of the produced application shows the bar and the
+               * menu alone.
+               *
+               * Every spec is literal, its class given as a path: a class of the
+               * platform is constructible in the `map` of a pattern only.
+               */
+              export default function (application, module) {
+                const at = (path: string): any => path
+                const title = this.labelOf(application)
+                return {
+                  name: `${application}Application`,
+                  instanceOf: at('Platform:Application'),
+                  into: 'elements',
+                  title: { name: 'title', instanceOf: at('Platform:I18nString'), en: title, fr: title },
+                  modules: [at(module)]
                 } as any
               }
           - name: targetOf
@@ -991,17 +1079,24 @@ elements:
               type: Platform:Entity
             code: |
               /**
-               * The entities that have a screen (M6c, M7 of PLAT-1046): those of
-               * `entities`, in the same order, whose list, screen and publication can
-               * take their names. The only check of a name already taken; both Stacks
-               * call it, and give `moduleOf` the names and the screens of the same list:
-               * an entity without a screen has neither a button nor a route.
+               * The entities that have a screen (M6c, M7 of PLAT-1046; PLAT-1324): those
+               * of `entities`, in the same order, whose list, screen, publication, two
+               * routes and menu entry can take their names. The only check of a name
+               * already taken; both Stacks call it, and give `moduleOf` the names and the
+               * routes of the same list: an entity without a screen has neither a route
+               * nor a menu entry.
                *
-               * An entity loses its screen when `<Entity>List`, `<Entity>Screen` or
-               * `<Entity>Publication` is already the name of one of `entities`, or a name
-               * an entity before it took; the server log says so with its path. Example:
-               * an entity `ClientScreen` beside `Client` takes the screen of `Client`.
+               * - `<Entity>List`, `<Entity>Screen` and `<Entity>Publication` sit beside
+               *   the entities: one of them already the name of one of `entities`, or a
+               *   name an entity before it took, and the entity loses its screen. Example:
+               *   an entity `ClientScreen` beside `Client` takes the screen of `Client`.
+               * - `<Entity>s`, `<Entity>` and `<Entity>Menu`, its two routes and its menu
+               *   entry, sit under the module: they are compared only with the names an
+               *   entity before it took, never with the names of `entities`, which hold
+               *   the entity's own name. Example: an entity `Clients` after `Client` loses
+               *   its screen, its route `Clients` being the list of `Client`.
                *
+               * The server log says so with its path.
                * - In `EntitiesToPlatform` the screen is skipped even when the entity
                *   that holds the name stays in its source, in another model (M6c speaks
                *   of « another element of the source »): the produced model names both.
@@ -1013,14 +1108,17 @@ elements:
                 const reserved = new Set<string>()
                 const kept: any[] = []
                 for (const entity of entities) {
-                  const own = ['List', 'Screen', 'Publication'].map((suffix) => `${entity.name}${suffix}`)
-                  const taken = own.find((name) => names.has(name) || reserved.has(name))
+                  const beside = ['List', 'Screen', 'Publication'].map((suffix) => `${entity.name}${suffix}`)
+                  const under = ['s', '', 'Menu'].map((suffix) => `${entity.name}${suffix}`)
+                  const taken =
+                    beside.find((name) => names.has(name) || reserved.has(name)) ??
+                    under.find((name) => reserved.has(name))
                   if (taken) {
                     const where = typeof entity._path === 'function' ? entity._path() : entity.name
                     log.warning(`${where}: the name ${taken} is already taken, no screen`)
                     continue
                   }
-                  for (const name of own) reserved.add(name)
+                  for (const name of [...beside, ...under]) reserved.add(name)
                   kept.push(entity)
                 }
                 return kept
@@ -1054,17 +1152,21 @@ elements:
                * EntitiesToPlatformStack — the platform application of a model or a
                * package whose entities are already drawn (PLAT-1459). Branched on its
                * source by a Mapping, it writes into the target the screens of the
-               * documents of the source and its module: the entities stay where they are
-               * drawn, and every element names them there (E1).
+               * documents of the source, its module and its application: the entities
+               * stay where they are drawn, and every element names them there (E1).
                * - The module is named after the source in lower case (E2).
                * - The documents are taken in reading order, those in packages included;
                *   a second entity of the same name is skipped (E3).
                * - Each document that has a screen (`screenedOf`, M6c of PLAT-1046) has
                *   its list and its screen (`screenCompositionsOf`), its publication
-               *   (`publicationOf`), a button and a route (E4, E5): the names and the
-               *   screens given to `moduleOf` come from the same list. An entity that is
-               *   not a document has none of them (E6); a list of values is not an
-               *   entity and is passed over without a word.
+               *   (`publicationOf`), the route of its list and the route of a document
+               *   (`platformEntityToScreen`, called by `mapAll`: it gives two routes) and
+               *   a menu entry (E4, E5; R2, R4, R7 of PLAT-1324): the names and the routes
+               *   given to `moduleOf` come from the same list. An entity that is not a
+               *   document has none of them (E6); a list of values is not an entity and is
+               *   passed over without a word.
+               * - The application `<Source>Application` names the module (R8 of
+               *   PLAT-1324).
                * - A source without any document writes nothing (E7).
                *
                * Not named EntitiesToPlatform: a class named after its model hides the
@@ -1101,16 +1203,18 @@ elements:
                   return []
                 }
                 const screened = this.screenedOf(documents)
+                const module = this.moduleOf(
+                  source.name,
+                  screened.map((entity: any) => entity.name),
+                  screened.flatMap((entity: any) => mapAll(entity, platformEntityToScreen))
+                )
                 return [
                   ...screened.flatMap((entity: any) => [
                     ...this.screenCompositionsOf(entity, entity._path(), documents),
                     this.publicationOf(entity, entity._path(), documents)
                   ]),
-                  this.moduleOf(
-                    source.name,
-                    screened.map((entity: any) => entity.name),
-                    screened.map((entity: any) => map(entity, platformEntityToScreen))
-                  )
+                  module,
+                  this.applicationOf(source.name, module.name)
                 ]
               }
       - name: entitiesToPlatform
@@ -1135,22 +1239,27 @@ elements:
               name: output
               instanceOf: Core:OutputFeature
               mandatory: true
+              multiple: true
               type: Platform:Route
             code: |
               /**
-               * PlatformEntityToScreen — the screen of a document drawn as an
-               * entity of the platform (E5). The module is written in another
-               * model, so the entity is named by its full path, where it is drawn
-               * (`Bibliotheque:Livre`).
+               * PlatformEntityToScreen — the two routes of a document drawn as an
+               * entity of the platform (E5; R2, R4 of PLAT-1324): the route of its list
+               * (`screenOf`), then the route of one of its documents (`documentRouteOf`).
+               * The module is written in another model, so the entity is named by its
+               * full path, where it is drawn (`Bibliotheque:Livre`).
                */
               export default function (source) {
-                return this.screenOf(source.name, source._path())
+                return [
+                  this.screenOf(source.name, source._path()),
+                  this.documentRouteOf(source.name, source._path())
+                ]
               }
       - name: platformEntityToScreen
         instanceOf: EntitiesToPlatform:platform.PlatformEntityToScreen
         source: Platform:Entity
-        target: Platform:Route
-        outputRelation: Platform:Route.children
+        target: Platform:Module
+        outputRelation: Platform:Module.routes
   - name: PatternsClassDiagram
     instanceOf: Diagram:core.Diagram
     type: Uml:ClassDiagram

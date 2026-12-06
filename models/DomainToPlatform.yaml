@@ -187,17 +187,21 @@ elements:
                *   publication (`publicationOf`), called with the modelled entity, its
                *   name as path and the modelled entities, where `targetOf` finds the
                *   target of a link by its name;
-               * - the module of the domain (R6), named after it in lower case and titled
-               *   with its name: one button per entity that has a screen, put into words,
-               *   that opens it; its route `/<module>` holds the screen of each, a page
-               *   that `entityToScreen` writes. The names and the screens come from the
-               *   same list: an entity without a screen has neither a button nor a
-               *   route.
+               * - the module of the domain (R6; R1, R7 of PLAT-1324), named after it in
+               *   lower case and titled with its name: the two routes of each entity that
+               *   has a screen, its list and one of its documents, that `entityToScreen`
+               *   writes (called by `mapAll`: it gives two routes), and a menu entry per
+               *   entity that opens its list. The names and the routes come from the same
+               *   list: an entity without a screen has neither a route nor an entry;
+               * - the application of the domain (R8 of PLAT-1324), `<Domain>Application`,
+               *   which names the module, without a home route. An entity of the domain
+               *   that already bears this name wins: the application is not written, and
+               *   the server log says so with its path.
                *
-               * The screens, their publications and the module are written by the
-               * functions of `EntitiesToPlatform:platform.ScreenPattern`, shared with
-               * the pattern of a model of entities (PLAT-1459 D1, M7 of PLAT-1046): a
-               * change to a screen holds for both.
+               * The screens, their publications, the module and the application are
+               * written by the functions of `EntitiesToPlatform:platform.ScreenPattern`,
+               * shared with the pattern of a model of entities (PLAT-1459 D1, M7 of
+               * PLAT-1046, R9 of PLAT-1324): a change to a screen holds for both.
                *
                * Not named DomainToPlatform: a class named after its model hides the
                * model's namespace in the declarations, and every pattern of the model
@@ -233,9 +237,16 @@ elements:
                 const module = this.moduleOf(
                   application,
                   shown.map((entity: any) => entity.name),
-                  shown.map((entity: any) => map(entity, entityToScreen))
+                  shown.flatMap((entity: any) => mapAll(entity, entityToScreen))
                 )
-                return [...entities, ...screens, module]
+                const named = `${application}Application`
+                const holder = kept.find((entity: any) => entity.name === named)
+                if (holder) {
+                  const where = typeof holder._path === 'function' ? holder._path() : holder.name
+                  log.warning(`${where}: the name ${named} is already taken, no application`)
+                  return [...entities, ...screens, module]
+                }
+                return [...entities, ...screens, module, this.applicationOf(application, module.name)]
               }
       - name: entityToEntity
         instanceOf: DomainToPlatform:platform.EntityToEntity
@@ -273,25 +284,30 @@ elements:
               name: output
               instanceOf: Core:OutputFeature
               mandatory: true
+              multiple: true
               type: Platform:Route
             code: |
               /**
-               * EntityToScreen — the screen of an entity (R7): a sub-route of the
-               * module, at the path the Node and Spring stacks give its list
-               * (`clients` under `/boutique`), written by `screenOf` of
+               * EntityToScreen — the two routes of an entity (R7; R2, R4 of PLAT-1324):
+               * the route of its list (`Clients`, at `/boutique/clients`), then the route
+               * of one of its documents (`Client`, at `/boutique/client/<key>`), written
+               * by `screenOf` and `documentRouteOf` of
                * `EntitiesToPlatform:platform.ScreenPattern` (PLAT-1459 D1).
                *
                * Its entity is the modelled one, named by a path relative to the
                * produced model, which the engine resolves there (PLAT-350).
                */
               export default function (source) {
-                return this.screenOf(source.name, source.name)
+                return [
+                  this.screenOf(source.name, source.name),
+                  this.documentRouteOf(source.name, source.name)
+                ]
               }
       - name: entityToScreen
         instanceOf: DomainToPlatform:platform.EntityToScreen
         source: Domain:entities.Entity
-        target: Platform:Route
-        outputRelation: Platform:Route.children
+        target: Platform:Module
+        outputRelation: Platform:Module.routes
   - name: PatternsClassDiagram
     instanceOf: Diagram:core.Diagram
     type: Uml:ClassDiagram
