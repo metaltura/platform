@@ -51,10 +51,17 @@ elements:
                *   modelled publication (`publicationsFileOf`, G5 and Q9 of PLAT-1046);
                * - `src/common/i18n.ts`: the translated texts of the model, in French
                *   and in English, under the namespace of the application;
-               * - `src/client/main.tsx`: the application and its modules;
-               * - `src/client/<Module>.tsx`: one file per module, its buttons and its
-               *   routes, each page as JSX (`jsxOf`), and a page that holds a state as a
-               *   component of the file (`pageOf`, G3 of PLAT-1046);
+               * - `src/client/main.tsx`: the application and its modules — those the
+               *   `Platform:Application` of the model names, its logo and its home route
+               *   when it holds one (G5 of PLAT-1324);
+               * - `src/client/<Module>.tsx`: one file per module. A module of the new form
+               *   (routes and a menu, PLAT-1322) follows the contract of PLAT-1156: one
+               *   route per `defineRoute`, the module by `defineModule`, each entry by
+               *   `menuItem`, and the page of each route a component that receives its
+               *   parameters (`newModuleOf`, G1 to G3 of PLAT-1324). A module of the old
+               *   form keeps its buttons and its routes (`ModuleProps`, G6), each page as
+               *   JSX (`jsxOf`), and a page that holds a state as a component of the file
+               *   (`pageOf`, G3 of PLAT-1046);
                * - `src/client/<Composition>.tsx`: one component per composition its
                *   pages place (PLAT-950), directly or through another composition, its
                *   properties as props, which holds its states and computes its values
@@ -75,16 +82,36 @@ elements:
                 const modules: any[] = this.modulesOf(model)
                 if (modules.length === 0) log.warning(`${model.name}: no module, the menu is empty`)
                 const first = modules[0]
-                const title = first?.title?.fr || first?.title?.en || first?.name || model.name
+                // The application of the model, when it holds one (G5 of PLAT-1324).
+                const application = applicationOf(model)
+                const title = application?.title?.fr || application?.title?.en ||
+                  first?.title?.fr || first?.title?.en || first?.name || model.name
                 const name = this.kebabOf(first?.name ?? model.name)
                 const namespace = this.namespaceOf(model)
                 const entityNames = this.entitiesOf(model).map((entity: any) => this.pascalOf(entity.name))
                 const tables = tablesOf(this, model)
                 const compositions = compositionsOf(modules)
+                // A route name two modules share: its constants take their module's name.
+                const routeNames = modules.filter(isNewForm).flatMap((module: any) => routesOf(module).map((route: any) => route.name))
+                const shared = new Set<string>(routeNames.filter((routeName: string, i: number) => routeNames.indexOf(routeName) !== i))
                 const moduleFiles = modules.map((module: any) => ({
+                  module,
                   name: `${this.pascalOf(module.name)}Module`,
-                  lines: moduleOf(this, module, namespace, entityNames, compositions)
+                  lines: moduleOf(this, module, namespace, entityNames, compositions, shared)
                 }))
+                // The modules the application names, in its order; without an application, all.
+                const shown = application
+                  ? asList(application.modules)
+                      .map((module: any) => moduleFiles.find((file) => file.module === module))
+                      .filter((file: any, i: number, all: any[]) => {
+                        if (!file) log.warning(`${application._path()}: a module it names is not in the model, skipped`)
+                        return !!file && all.indexOf(file) === i
+                      })
+                  : moduleFiles
+                const homeRoute = application?.home
+                const homeFile = homeRoute ? moduleFiles.find((file) => file.module === moduleOfRoute(homeRoute)) : undefined
+                if (homeRoute && !homeFile) log.warning(`${application._path()}: its home route is not in a module of the model, no home`)
+                const home = homeRoute && homeFile ? { constant: routeConstantOf(this, homeRoute, shared), file: homeFile.name } : undefined
                 const compositionFiles = compositions.map((composition: any) => ({
                   name: this.pascalOf(composition.name),
                   lines: compositionOf(this, composition, namespace, compositions, entityNames)
@@ -117,7 +144,7 @@ elements:
                       new Folder({
                         name: 'client',
                         entries: [
-                          tsFile('main', 'tsx', clientMainOf(title, moduleFiles.map((file) => file.name))),
+                          tsFile('main', 'tsx', clientMainOf(title, shown.map((file: any) => file.name), application?.logo ?? '', home)),
                           ...[...moduleFiles, ...compositionFiles, ...valueFiles].map((file) => tsFile(file.name, 'tsx', file.lines))
                         ]
                       }),
@@ -207,7 +234,7 @@ elements:
               const SCHEMA_NAMES = ['DocFieldControl', 'SchemaForm',
               'useDocSubscriptionResult']
 
-              const REACT_HOOKS = ['useEffect', 'useMemo', 'useState']
+              const REACT_HOOKS = ['useEffect', 'useMemo', 'useRef', 'useState']
 
 
               /** What `src/client/values.tsx` exports, and the files import
@@ -397,17 +424,27 @@ elements:
                * The lines of the component of the page of a route (G3 of PLAT-1046),
                * `<Route>Page`: its states and the constants of its expressions, then the
                * `Page` and its cards. The key of its title does not change.
+               *
+               * The page of a route of the new form (G3 of PLAT-1324) receives the
+               * parameters of its route and of its parents as props, and its expressions
+               * read them by their name in `scope`. `name` and `params` are given then.
                */
-              function pageOf(pattern: any, route: any, namespace: string):
-              string[] {
-                const name = `${pattern.pascalOf(route.name)}Page`
+              function pageOf(pattern: any, route: any, namespace: string, name
+              = `${pattern.pascalOf(route.name)}Page`, params: [string, string,
+              boolean][] = []): string[] {
                 const content = pattern.jsxOf(route.page, namespace, 4)
-                const held = heldOf(pattern, route.page, `${name}Scope`, [], content, pattern.camelOf(route.name))
+                const props: [string, string][] = params.map(([param, type]) => [param, type])
+                const held = heldOf(pattern, route.page, `${name}Scope`, props, content, pattern.camelOf(route.name))
+                const propsType = params.length
+                  ? `{ ${params.map(([param, type, optional]) => `${param}${optional ? '?' : ''}: ${type}`).join('; ')} }`
+                  : ''
                 return [
                   ...held.types,
                   ...held.constants,
-                  `// The page of the route ${route.path}: it holds its states.`,
-                  `const ${name} = () => {`,
+                  `// The page of the route ${route.path ?? route.name}: it holds its states.`,
+                  params.length
+                    ? `const ${name} = ({ ${params.map(([param]) => param).join(', ')} }: ${propsType}) => {`
+                    : `const ${name} = () => {`,
                   ...held.hooks.map((line) => `  ${line}`),
                   '  return (',
                   wrapped(content, 4),
@@ -582,7 +619,17 @@ elements:
                     if (written.has(state)) {
                       hooks.push(`const ${name}Computed = ${computed}`)
                       hooks.push(`const [${name}, ${setter}] = useState<${type} | undefined>(${name}Computed)`)
-                      hooks.push(`useEffect(() => ${setter}(${name}Computed), [${name}Computed])`)
+                      // G4 of PLAT-1324: an action's value holds until what the expression
+                      // reads changes, as in Metaltura (PLAT-1008 L4, PLAT-1448 R1). A list
+                      // that reloads gives a new array of the same content: compared by its
+                      // content, it does not erase the choice of a click.
+                      hooks.push(`const ${name}Written = useRef(JSON.stringify(${name}Computed))`)
+                      hooks.push(`useEffect(() => {`)
+                      hooks.push(`  const content = JSON.stringify(${name}Computed)`)
+                      hooks.push(`  if (content === ${name}Written.current) return`)
+                      hooks.push(`  ${name}Written.current = content`)
+                      hooks.push(`  ${setter}(${name}Computed)`)
+                      hooks.push(`}, [${name}Computed])`)
                     } else hooks.push(`const ${name} = ${computed}`)
                   } else if (value?.source) {
                     const source = value.source
@@ -610,13 +657,177 @@ elements:
 
 
               /**
+               * The routes of a module of the new form, each before its children
+               * (PLAT-1322): `defineModule` wants every route, children included.
+               */
+              function routesOf(module: any): any[] {
+                const all: any[] = []
+                const visit = (route: any) => {
+                  all.push(route)
+                  asList(route.children).forEach(visit)
+                }
+                asList(module.routes).forEach(visit)
+                return all
+              }
+
+
+              /** Whether a module is of the new form (PLAT-1322): routes or a
+              menu. */
+
+              function isNewForm(module: any): boolean {
+                return asList(module.routes).length > 0 || asList(module.menu).length > 0
+              }
+
+
+              /** The module that holds a route, its nearest. */
+
+              function moduleOfRoute(route: any): any {
+                let holder: any = route?._getComposer?.()
+                while (holder && !holder.instanceOf?._inherits?.(e('Platform:Module'))) holder = holder._getComposer?.()
+                return holder
+              }
+
+
+              /**
+               * The name of the constant of a route (G1 of PLAT-1324): `<Route>Route`,
+               * prefixed with its module when two modules have a route of that name
+               * (`BoutiqueCommandeRoute`).
+               */
+              function routeConstantOf(pattern: any, route: any, shared:
+              Set<string>): string {
+                const own = `${pattern.pascalOf(route.name)}Route`
+                const module = moduleOfRoute(route)
+                return shared.has(route.name) && module ? `${pattern.pascalOf(module.name)}${own}` : own
+              }
+
+
+              /** The type of a parameter in the contract: `'number'` for a
+              number, `'string'` otherwise. */
+
+              function paramTypeOf(param: any): 'string' | 'number' {
+                return param.type?.name === 'Number' ? 'number' : 'string'
+              }
+
+
+              /**
+               * The parameters of a route and of its parents, the parents' first, each
+               * with its TypeScript type and whether it may be absent (G3).
+               */
+              function paramsOfChain(route: any): [string, string, boolean][] {
+                const chain: any[] = []
+                for (let at: any = route; at?.instanceOf?._inherits?.(e('Platform:Route')); at = at._getComposer?.()) chain.unshift(at)
+                return chain.flatMap((owner: any) =>
+                  asList(owner.params).map((param: any): [string, string, boolean] => [param.name, paramTypeOf(param), !!param.optional])
+                )
+              }
+
+
+              /**
+               * The lines of `src/client/<Module>.tsx` for a module of the new form
+               * (G1, G2 of PLAT-1324), the contract of PLAT-1156:
+               * - the page of each route, a component `<Route>Page` that receives the
+               *   parameters of its route and its parents (`pageOf`, G3), or that only
+               *   returns its JSX when it holds nothing;
+               * - one exported constant per route by `defineRoute`, its name, its title,
+               *   its typed parameters and its page; a child under its parent. No address
+               *   is written but the `path` a person wrote on a route drawn by hand;
+               * - the module by `defineModule`: its name, its title, every route and its
+               *   menu, each entry by `menuItem` with its title, its icon and its
+               *   arguments when the model holds them.
+               */
+              function newModuleOf(pattern: any, module: any, namespace: string,
+              entities: string[], compositions: any[], shared: Set<string>):
+              string[] {
+                const name = `${pattern.pascalOf(module.name)}Module`
+                const routes = routesOf(module)
+                const pages: string[] = []
+                const declarations: string[] = []
+                for (const route of routes) {
+                  const constant = routeConstantOf(pattern, route, shared)
+                  const page = `${constant.replace(/Route$/, '')}Page`
+                  let component: string | undefined
+                  if (route.page && holdsState(route.page)) {
+                    pages.push(...pageOf(pattern, route, namespace, page, paramsOfChain(route)))
+                    component = page
+                  } else if (route.page) {
+                    // A page that holds nothing: `defineRoute` takes a component.
+                    pages.push(`// The page of the route ${route.name}.`, `const ${page} = () => (`, wrapped(pattern.jsxOf(route.page, namespace, 2), 2), ')', '')
+                    component = page
+                  }
+                  const params = asList(route.params).map((param: any) => {
+                    const type = paramTypeOf(param)
+                    return `${param.name}: ${param.optional ? `{ type: '${type}', optional: true }` : `'${type}'`}`
+                  })
+                  const parent = route._getComposer?.()
+                  const isChild = parent?.instanceOf?._inherits?.(e('Platform:Route'))
+                  const spec = [
+                    `  name: '${route.name}'`,
+                    ...(route.title && (route.title.fr || route.title.en) ? [`  title: ${titleOf(pattern, route, namespace)}`] : []),
+                    ...(typeof route.path === 'string' ? [`  path: ${quoted(route.path)}`] : []),
+                    ...(params.length ? [`  params: { ${params.join(', ')} }`] : []),
+                    ...(component ? [`  Component: ${component}`] : [])
+                  ]
+                  declarations.push(
+                    `export const ${constant} = defineRoute(${isChild ? `${routeConstantOf(pattern, parent, shared)}, ` : ''}{`,
+                    ...spec.map((line, i) => (i < spec.length - 1 ? `${line},` : line)),
+                    '})',
+                    ''
+                  )
+                }
+                const menu = asList(module.menu).flatMap((item: any) => {
+                  const route = item.route
+                  if (!route || !routes.includes(route)) {
+                    log.warning(`${item._path()}: the entry opens no route of its module, skipped`)
+                    return []
+                  }
+                  const args = asList(item.arguments)
+                    .filter((argument: any) => argument.param?.name)
+                    .map((argument: any) => {
+                      const value = String(argument.value ?? '')
+                      const number = paramTypeOf(argument.param) === 'number'
+                      return `${argument.param.name}: ${number && value.trim() !== '' && !Number.isNaN(Number(value)) ? Number(value) : quoted(value)}`
+                    })
+                  const options = [
+                    ...(item.title && (item.title.fr || item.title.en) ? [`title: ${titleOf(pattern, item, namespace)}`] : []),
+                    ...(item.icon ? [`icon: ${quoted(item.icon)}`] : []),
+                    ...(args.length ? [`args: { ${args.join(', ')} }`] : [])
+                  ]
+                  return [`menuItem(${routeConstantOf(pattern, route, shared)}${options.length ? `, { ${options.join(', ')} }` : ''})`]
+                })
+                const body = [
+                  ...pages,
+                  ...declarations,
+                  `export const ${name} = defineModule({`,
+                  `  name: '${module.name}',`,
+                  `  title: ${titleOf(pattern, module, namespace)},`,
+                  `  routes: [${routes.map((route: any) => routeConstantOf(pattern, route, shared)).join(', ')}],`,
+                  ...(menu.length ? ['  menu: [', ...menu.map((line: string, i: number) => `    ${line}${i < menu.length - 1 ? ',' : ''}`), '  ]'] : ['  menu: []']),
+                  '})'
+                ]
+                const text = body.join('\n')
+                const core = ['defineModule', ...(declarations.length ? ['defineRoute'] : []), ...(menu.length ? ['menuItem'] : [])]
+                return [
+                  `// The module ${module.name} of the application: its routes and its menu.`,
+                  '// Generated from the model: change the model, not this file.',
+                  ...importsOf(text, compositions.map((c: any) => pattern.pascalOf(c.name)), entities, { core }),
+                  '',
+                  ...body
+                ]
+              }
+
+
+              /**
                * The lines of `src/client/<Module>.tsx`: the module as the application
                * takes it (PLAT-712) — its name, its title, a button per button of the
                * model and its route, each page written by `jsxOf`, or by `pageOf` when it
                * holds a state, before the module.
                */
               function moduleOf(pattern: any, module: any, namespace: string,
-              entities: string[], compositions: any[]): string[] {
+              entities: string[], compositions: any[], shared: Set<string> = new
+              Set()): string[] {
+                // A module of the new form follows the contract of PLAT-1156 (G1, G2 of
+                // PLAT-1324); the old form is written as before (G6).
+                if (isNewForm(module)) return newModuleOf(pattern, module, namespace, entities, compositions, shared)
                 const name = `${pattern.pascalOf(module.name)}Module`
                 const buttons = asList(module.buttons)
                   .filter((button: any) => typeof button.path === 'string' && button.path)
@@ -799,17 +1010,31 @@ elements:
               }
 
 
-              /** The lines of `src/client/main.tsx`: the application and its
-              modules. */
+              /**
+               * The first application of the model (G5 of PLAT-1324), a
+               * `Platform:Application` among its elements, or none.
+               */
+              function applicationOf(model: any): any {
+                const applicationClass = e('Platform:Application')
+                return asList(model.elements).find((element: any) => element.instanceOf?._inherits?.(applicationClass))
+              }
 
-              function clientMainOf(title: string, modules: string[]): string[]
-              {
+
+              /**
+               * The lines of `src/client/main.tsx`: the application and its modules.
+               * With an application in the model (G5 of PLAT-1324), its logo, its
+               * modules in its order and its home route, imported from the file of its
+               * module; `title` is already its title. Without one, every module.
+               */
+              function clientMainOf(title: string, modules: string[], logo = '',
+              home?: { constant: string; file: string }): string[] {
+                const imports = modules.map((name) => (home && home.file === name ? `import { ${name}, ${home.constant} } from './${name}'` : `import { ${name} } from './${name}'`))
                 return [
                   "import { AuthGate } from '@kogitec/security/client'",
                   "import { Application, createI18n } from '@kogitec/workbench/client'",
                   "import { createRoot } from 'react-dom/client'",
                   "import { resources } from '../common/i18n'",
-                  ...modules.map((name) => `import { ${name} } from './${name}'`),
+                  ...imports,
                   '',
                   "// The platform's texts, then the application's own.",
                   'const i18n = createI18n(resources)',
@@ -818,9 +1043,10 @@ elements:
                   '  <AuthGate>',
                   '    <Application',
                   `      name=${quoted(title)}`,
-                  "      logo=''",
+                  `      logo=${quoted(logo)}`,
                   '      i18n={i18n}',
                   `      modules={[${modules.join(', ')}]}`,
+                  ...(home ? [`      home={${home.constant}}`] : []),
                   '    />',
                   '  </AuthGate>',
                   ')'
