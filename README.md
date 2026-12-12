@@ -1,5 +1,7 @@
 # metaltura/platform
 
+> **Dépôt archivé.** La bibliothèque metaltura tient maintenant dans un seul dépôt, [`metaltura/library`](https://github.com/metaltura/library), à partir de son étiquette [`v3.0.0`](https://github.com/metaltura/library/tree/v3.0.0) (PLAT-1780). Ce dépôt reste lisible à ses étiquettes `v1.0.0` à `v2.1.0`.
+
 La pile de la plateforme Kogitec : les patrons qui écrivent, depuis un modèle de domaine ou un modèle d'entités déjà dessinées, une application de la plateforme, puis son projet npm sur les paquets `@kogitec/*` publiés. Contrairement aux deux autres piles, elle écrit directement dans le modèle `Platform` sans passer par une Application.
 
 ## Ce qu'il contient
